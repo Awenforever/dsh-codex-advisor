@@ -28,7 +28,7 @@ test('client follows DSH theme tokens instead of a fixed light palette', () => {
   assert.match(source, /cardTitle: 'Codex Advisor'/);
   assert.match(source, /function AdvisorMark/);
   assert.match(source, /CHATGPT_MARK_PATH/);
-  assert.match(source, /flex: '0 0 13px'/);
+  assert.match(source, /flex: '0 0 var\(--pd-header-mark, 14px\)'/);
   assert.match(source, /width: 13,/);
   assert.match(source, /height: 13,/);
   assert.match(source, /viewBox: MARK_VIEWBOX/);
@@ -44,7 +44,7 @@ test('client follows DSH theme tokens instead of a fixed light palette', () => {
   assert.match(source, /fill: 'none'/);
   assert.match(source, /h\(AdvisorMark\)/);
   assert.match(source, /data-codex-advisor-card/);
-  assert.match(source, /lineHeight: '13px'/);
+  assert.match(source, /lineHeight: 1\.2,/);
   assert.match(source, /translateY\(-0\.15px\)/);
   // Geometry is delegated to dsh-panel-dock when it is present. The optional
   // dependency means no hand-measured right overlay, no stacking negotiation,

@@ -466,7 +466,7 @@ window.__ModuleLoader__.load({
             border: 0,
             background: 'transparent',
             color: 'var(--dsw-alias-label-secondary)',
-            fontSize: 8.5,
+            fontSize: 'var(--pd-header-version-size, 9px)',
             lineHeight: 1.2,
             whiteSpace: 'nowrap',
             cursor: checking ? 'default' : 'pointer',
@@ -1115,9 +1115,9 @@ window.__ModuleLoader__.load({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          flex: '0 0 13px',
-          width: 13,
-          height: 13,
+          flex: '0 0 var(--pd-header-mark, 14px)',
+          width: 'var(--pd-header-mark, 14px)',
+          height: 'var(--pd-header-mark, 14px)',
           lineHeight: 0,
           color: 'var(--dsw-alias-label-primary)',
           // Flex centring aligns the mark box with the title's line box, but
@@ -1798,7 +1798,7 @@ window.__ModuleLoader__.load({
       const rootStyle = Object.assign({
         minWidth: 0,
         boxSizing: 'border-box',
-        padding: '10px 9px 8px',
+        padding: docked ? 0 : '10px 9px 8px',
         border: '1px solid var(--dsw-alias-border-l1)',
         borderRadius: 12,
         // Docked right, the card keeps the sidebar's own fill so it reads as
@@ -1824,16 +1824,16 @@ window.__ModuleLoader__.load({
         'aria-label': t('cardTitle'),
         ...cardHoverProps,
       }),
-      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 'var(--pd-header-gap, 6px)', minWidth: 0 } },
         markButton,
         // The line box matches the 13px mark box so the title's cap-height
         // center and the mark's ink center coincide by construction, instead
         // of inheriting whatever line-height the host happens to set.
         h('span', {
           style: {
-            fontWeight: 700,
-            fontSize: 13,
-            lineHeight: '13px',
+            fontWeight: 'var(--pd-header-title-weight, 700)',
+            fontSize: 'var(--pd-header-title-size, 13px)',
+            lineHeight: 1.2,
             letterSpacing: '-0.01em',
             color: 'var(--dsw-alias-label-primary)',
             whiteSpace: 'nowrap',
