@@ -2,3 +2,4 @@
 spike/runs/
 node_modules/
 *.log
+*.tgz

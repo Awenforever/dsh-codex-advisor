@@ -112,6 +112,17 @@ test('client follows DSH theme tokens instead of a fixed light palette', () => {
   assert.doesNotMatch(source, /dockButton/);
   assert.doesNotMatch(source, /flex: '0 0 18px'/);
   assert.doesNotMatch(source, /wideLayout/);
+  // The renderer knows its own build version and compares it with the running
+  // Host version; a mismatch is a visible pill with a controlled reload.
+  assert.match(source, /const CLIENT_VERSION = '([^']+)';/);
+  assert.match(source, /function compareVersion/);
+  assert.match(source, /function VersionMismatch/);
+  assert.match(source, /data-codex-advisor-version-mismatch/);
+  assert.match(source, /data-codex-advisor-client-version/);
+  assert.match(source, /window\.location\.reload\(\)/);
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const clientVersion = source.match(/const CLIENT_VERSION = '([^']+)';/)[1];
+  assert.equal(clientVersion, pkg.version, 'CLIENT_VERSION must match package.json');
 });
 
 test('the screenshot harness keeps SVG camelCase attributes intact', () => {
@@ -186,6 +197,22 @@ test('client registers, renders, and resolves split-pane session focus', () => {
   assert.equal(hooks.quotaFill({ known: true, remainingPercent: 62 }), 0.62);
   assert.equal(hooks.quotaFill({ known: false, remainingPercent: 62 }), null);
   assert.equal(hooks.quotaFill({ known: true, remainingPercent: 140 }), 1);
+  assert.equal(hooks.compareVersion('0.11.9', '0.11.10'), -1);
+  assert.equal(hooks.compareVersion('0.11.11', '0.11.10'), 1);
+  assert.equal(hooks.compareVersion('0.11.11', '0.11.11'), 0);
+  assert.equal(hooks.VersionMismatch({ t, hostVersion: hooks.CLIENT_VERSION }), null);
+  const older = hooks.VersionMismatch({ t, hostVersion: '0.11.99' });
+  assert.equal(older.type, 'button');
+  assert.equal(older.props['data-codex-advisor-version-mismatch'], 'client-older');
+  assert.match(older.children[0], /reloadUiShort/);
+  const newer = hooks.VersionMismatch({ t, hostVersion: '0.11.1' });
+  assert.equal(newer.props['data-codex-advisor-version-mismatch'], 'client-newer');
+  let reloads = 0;
+  global.window.location = { reload: () => { reloads += 1; } };
+  older.props.onClick();
+  newer.props.onClick();
+  assert.equal(reloads, 1, 'only a client-older mismatch may reload the page');
+  delete global.window.location;
 
   const fakeElement = (name, parent, attrs = {}) => {
     const node = {

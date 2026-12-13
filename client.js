@@ -7,6 +7,10 @@ window.__ModuleLoader__.load({
     const SNAPSHOT_ENDPOINT = 'plugins/dsh-codex-advisor/snapshot';
     const HISTORY_ENDPOINT = 'plugins/dsh-codex-advisor/history';
     const UPDATE_ENDPOINT = 'plugins/dsh-codex-advisor/update';
+    // Bumped with every release. The Host reports its own running version in
+    // snapshot.source.version; a difference means the renderer still runs an
+    // older bundle (reload) or a newer bundle than the Host (restart DSH).
+    const CLIENT_VERSION = '0.11.11';
 
     let fallbackT = (key) => key;
     let activeSessionId = null;
@@ -269,6 +273,10 @@ window.__ModuleLoader__.load({
       installDockInstalled: '已安装，正在重新加载…',
       installDockFailed: '安装失败',
       installDockManual: '手动安装说明',
+      reloadUiShort: '重载界面',
+      restartHostShort: '需重启 DSH',
+      reloadUiHint: '界面 bundle 是 v{client}，Host 是 v{host}；点击重载界面。',
+      restartHostHint: '界面 bundle 是 v{client}，Host 是 v{host}；请退出并重开 DSH。',
       quotaWeekly: '周额度',
       quotaFiveHour: '5h 额度',
       quotaUnknown: 'Codex 额度尚未上报',
@@ -340,6 +348,10 @@ window.__ModuleLoader__.load({
       installDockInstalled: 'Installed; reloading…',
       installDockFailed: 'Install failed',
       installDockManual: 'Manual install',
+      reloadUiShort: 'Reload UI',
+      restartHostShort: 'Restart DSH',
+      reloadUiHint: 'The UI bundle is v{client} while the Host is v{host}; click to reload the UI.',
+      restartHostHint: 'The UI bundle is v{client} while the Host is v{host}; quit and reopen DSH.',
       quotaWeekly: 'Weekly',
       quotaFiveHour: '5-hour',
       quotaUnknown: 'Codex has not reported quota yet',
@@ -495,6 +507,56 @@ window.__ModuleLoader__.load({
           },
         }, notice) : null,
       );
+    }
+
+    // Compare dotted numeric versions (prerelease suffixes ignored) so the
+    // mismatch pill can tell "client behind" from "client ahead".
+    function compareVersion(a, b) {
+      const pa = String(a || '0').split('-')[0].split('.').map((part) => parseInt(part, 10) || 0);
+      const pb = String(b || '0').split('-')[0].split('.').map((part) => parseInt(part, 10) || 0);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+        const diff = (pa[i] || 0) - (pb[i] || 0);
+        if (diff !== 0) return diff > 0 ? 1 : -1;
+      }
+      return 0;
+    }
+
+    // The Host version comes from snapshot.source.version (the running Host
+    // module), not from package.json. A client bundle that did not hot-reload
+    // after an install is visible here: reload the page when the client is
+    // older; when the client is newer the Host itself must restart.
+    function VersionMismatch(props) {
+      const t = props.t;
+      const host = typeof props.hostVersion === 'string' && props.hostVersion
+        ? props.hostVersion.replace(/^v/i, '')
+        : null;
+      if (!host || host === CLIENT_VERSION) return null;
+      const clientOlder = compareVersion(CLIENT_VERSION, host) < 0;
+      const label = `${clientOlder ? t('reloadUiShort') : t('restartHostShort')} v${CLIENT_VERSION}`;
+      const hint = (clientOlder ? t('reloadUiHint') : t('restartHostHint'))
+        .replace('{client}', CLIENT_VERSION)
+        .replace('{host}', host);
+      return h('button', {
+        type: 'button',
+        'data-codex-advisor-version-mismatch': clientOlder ? 'client-older' : 'client-newer',
+        title: hint,
+        'aria-label': hint,
+        onClick: () => {
+          if (!clientOlder) return;
+          try { window.location.reload(); } catch { /* reload may be blocked */ }
+        },
+        style: {
+          padding: '0 4px',
+          border: '1px solid var(--dsw-alias-state-warn-primary, #d97706)',
+          borderRadius: 5,
+          background: 'transparent',
+          color: 'var(--dsw-alias-state-warn-primary, #d97706)',
+          fontSize: 'var(--pd-header-version-size, 9px)',
+          lineHeight: 1.4,
+          whiteSpace: 'nowrap',
+          cursor: clientOlder ? 'pointer' : 'default',
+        },
+      }, label);
     }
 
     let updateCache = null;
@@ -1819,6 +1881,7 @@ window.__ModuleLoader__.load({
         'data-codex-advisor-card': true,
         'data-codex-advisor-placement': placement,
         'data-codex-advisor-docked': docked ? 'panel-dock' : 'fallback',
+        'data-codex-advisor-client-version': CLIENT_VERSION,
         style: rootStyle,
         role: 'group',
         'aria-label': t('cardTitle'),
@@ -1846,6 +1909,7 @@ window.__ModuleLoader__.load({
           onCheck: checkUpdates,
           version,
         }),
+        h(VersionMismatch, { t, hostVersion: version }),
         h('div', {
           style: {
             marginLeft: 'auto',
@@ -2458,6 +2522,7 @@ window.__ModuleLoader__.load({
                 onCheck: checkUpdates,
                 version,
               }),
+              h(VersionMismatch, { t, hostVersion: version }),
             ),
             h('div', { style: { marginTop: 13, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 } },
               threads.length > 0 ? h(ThreadRail, {
@@ -2649,6 +2714,9 @@ window.__ModuleLoader__.load({
             LeftFallback,
             quotaArcPaths,
             quotaFill,
+            CLIENT_VERSION,
+            compareVersion,
+            VersionMismatch,
             renderPrefsControls,
             CHATGPT_MARK_PATH,
             readDockSide,
