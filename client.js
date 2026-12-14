@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     // Bumped with every release. The Host reports its own running version in
     // snapshot.source.version; a difference means the renderer still runs an
     // older bundle (reload) or a newer bundle than the Host (restart DSH).
-    const CLIENT_VERSION = '0.11.11';
+    const CLIENT_VERSION = '0.11.12';
 
     let fallbackT = (key) => key;
     let activeSessionId = null;

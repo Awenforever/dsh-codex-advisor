@@ -71,6 +71,9 @@ export function apply(ctx, rawConfig = {}) {
 
   const manager = new AdvisorManager({ ctx, config, store, logger: log, spawn, cwdResolver });
   const updateService = new UpdateService(ctx, { currentVersion: PLUGIN_VERSION });
+  // Registration health is surfaced through /ping so a DSH release that changes
+  // the tool registry contract is diagnosable without reading host logs.
+  const toolHealth = { registered: [], failed: [] };
 
   const tools = typeof ctx.get === 'function' ? ctx.get('tools') : ctx.tools;
   if (!tools || typeof tools.register !== 'function') {
@@ -78,12 +81,14 @@ export function apply(ctx, rawConfig = {}) {
     return;
   }
   const disposers = [];
-  queueWebRoutes(ctx, manager, updateService, disposers, log);
+  queueWebRoutes(ctx, manager, updateService, disposers, log, 0, toolHealth);
   for (const definition of buildTools(manager)) {
     try {
       const dispose = tools.register(definition);
       if (typeof dispose === 'function') disposers.push(dispose);
+      toolHealth.registered.push(definition.name);
     } catch (err) {
+      toolHealth.failed.push(definition.name);
       log('warn', { event: 'tool-register-failed', tool: definition.name, message: err?.message ?? String(err) });
     }
   }
@@ -113,7 +118,26 @@ export function apply(ctx, rawConfig = {}) {
   } else if (typeof process.once === 'function') {
     process.once('exit', () => { dispose().catch(() => {}); });
   }
-  log('info', { event: 'activated', stateDir, sandbox: config.sandbox, tools: [...TOOL_NAMES] });
+  let registeredTools = null;
+  try {
+    if (typeof tools.getAll === 'function') {
+      const entries = tools.getAll();
+      if (Array.isArray(entries)) {
+        registeredTools = entries
+          .map((entry) => entry?.name)
+          .filter((name) => typeof name === 'string' && TOOL_NAMES.includes(name));
+      }
+    }
+  } catch { /* registry shape differs across DSH releases */ }
+  log('info', {
+    event: 'activated',
+    stateDir,
+    sandbox: config.sandbox,
+    tools: [...TOOL_NAMES],
+    registered: [...toolHealth.registered],
+    failed: [...toolHealth.failed],
+    registryReports: registeredTools,
+  });
 }
 
 const JSON_HEADERS = Object.freeze({
@@ -122,17 +146,17 @@ const JSON_HEADERS = Object.freeze({
 });
 
 
-function queueWebRoutes(ctx, manager, updateService, disposers, log, attempt = 0) {
+function queueWebRoutes(ctx, manager, updateService, disposers, log, attempt = 0, toolHealth = null) {
   const webServer = safeGet(ctx, 'webServer');
   if (webServer && typeof webServer.register === 'function') {
-    registerWebRoutes(ctx, manager, updateService, disposers, log);
+    registerWebRoutes(ctx, manager, updateService, disposers, log, toolHealth);
     return;
   }
   if (attempt >= 40) {
     log('warn', { event: 'web-routes-unavailable' });
     return;
   }
-  const timer = setTimeout(() => queueWebRoutes(ctx, manager, updateService, disposers, log, attempt + 1), 250);
+  const timer = setTimeout(() => queueWebRoutes(ctx, manager, updateService, disposers, log, attempt + 1, toolHealth), 250);
   timer.unref?.();
   disposers.push(() => clearTimeout(timer));
 }
@@ -164,7 +188,7 @@ function clearStaleRoutes(webServer, log) {
   if (removed.length > 0) log('warn', { event: 'stale-routes-cleared', count: removed.length, paths: removed });
 }
 
-function registerWebRoutes(ctx, manager, updateService, disposers, log) {
+function registerWebRoutes(ctx, manager, updateService, disposers, log, toolHealth = null) {
   let webServer;
   try {
     webServer = typeof ctx.get === 'function' ? ctx.get('webServer') : ctx.webServer;
@@ -186,7 +210,12 @@ function registerWebRoutes(ctx, manager, updateService, disposers, log) {
     }
   };
   register('/plugins/dsh-codex-advisor/ping', (request, response) => {
-    writeJson(response, 200, { ok: true, version: PLUGIN_VERSION });
+    writeJson(response, 200, {
+      ok: true,
+      version: PLUGIN_VERSION,
+      tools: toolHealth ? [...toolHealth.registered] : [...TOOL_NAMES],
+      failed_tools: toolHealth ? [...toolHealth.failed] : [],
+    });
   });
   register('/plugins/dsh-codex-advisor/update', async (request, response) => {
     if (!acceptReadRequest(ctx, request, response)) return;
