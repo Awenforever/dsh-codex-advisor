@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     // Bumped with every release. The Host reports its own running version in
     // snapshot.source.version; a difference means the renderer still runs an
     // older bundle (reload) or a newer bundle than the Host (restart DSH).
-    const CLIENT_VERSION = '0.11.12';
+    const CLIENT_VERSION = '0.11.13';
 
     let fallbackT = (key) => key;
     let activeSessionId = null;
@@ -263,16 +263,18 @@ window.__ModuleLoader__.load({
       rounds: '轮',
       moveToLeft: '移到左侧栏',
       moveToRight: '移到右侧面板',
-      installDockHint: '安装面板停靠后可换边',
-      installDockTitle: '位置切换需要 dsh-panel-dock',
-      installDockBody: '没有面板停靠插件时，Codex 顾问只能固定在左侧边栏，无法换到右侧面板。',
-      installDockStrong: '强烈建议安装 dsh-panel-dock：它会接管左右两边的面板布局，提供真正的右侧栏、分栏与位置记忆，其他面板插件也不再需要各自协商。',
-      installDockInstall: '一键安装',
+      installDockHint: '配合 dsh-panel-dock 停靠到对话右侧',
+      installDockRow: '配合 dsh-panel-dock 停靠到右侧 →',
+      installDockTitle: '把 Codex 顾问停靠到对话右侧',
+      installDockBody: 'dsh-panel-dock 是可选的配套插件：装上后卡片可停靠到对话右侧列、记住左右位置，并由它画共享外框。不装也能在左侧栏照常使用。',
+      installDockStrong: '只有点击下面的按钮才会安装：通过 DSH 插件管理器安装 npm 上的 dsh-panel-dock；不需要改任何配置，也不会静默安装。',
+      installDockInstall: '安装 dsh-panel-dock',
       installDockCancel: '取消',
       installDockInstalling: '安装中…',
       installDockInstalled: '已安装，正在重新加载…',
       installDockFailed: '安装失败',
-      installDockManual: '手动安装说明',
+      installDockManual: '手动安装：设置 → 插件 → 安装 bundle → dsh-panel-dock',
+      installDockReadme: '查看 README',
       reloadUiShort: '重载界面',
       restartHostShort: '需重启 DSH',
       reloadUiHint: '界面 bundle 是 v{client}，Host 是 v{host}；点击重载界面。',
@@ -338,16 +340,18 @@ window.__ModuleLoader__.load({
       rounds: 'turns',
       moveToLeft: 'Move to left sidebar',
       moveToRight: 'Move to right panel',
-      installDockHint: 'Install panel dock to move this card',
-      installDockTitle: 'Moving this card needs dsh-panel-dock',
-      installDockBody: 'Without the panel dock plugin, Codex Advisor can only stay in the left sidebar.',
-      installDockStrong: 'Installing dsh-panel-dock is strongly recommended: it owns panel layout on both sides, provides the real right column, split views and remembered positions, and other panel plugins no longer need to coordinate with each other.',
-      installDockInstall: 'Install',
+      installDockHint: 'Dock beside the conversation with dsh-panel-dock',
+      installDockRow: 'Better with dsh-panel-dock →',
+      installDockTitle: 'Dock Codex Advisor beside the conversation',
+      installDockBody: 'dsh-panel-dock is an optional companion: with it the card can sit in the right-hand column beside the conversation, remember its left/right side, and use the shared dock-drawn frame. Without it the card keeps working in the left sidebar.',
+      installDockStrong: 'Nothing is installed until you click the button below: it installs dsh-panel-dock from npm through DSH plugin manager. There is nothing to configure, and nothing is installed silently.',
+      installDockInstall: 'Install dsh-panel-dock',
       installDockCancel: 'Cancel',
       installDockInstalling: 'Installing…',
       installDockInstalled: 'Installed; reloading…',
       installDockFailed: 'Install failed',
-      installDockManual: 'Manual install',
+      installDockManual: 'Manual: Settings → Plugins → install bundle → dsh-panel-dock',
+      installDockReadme: 'View README',
       reloadUiShort: 'Reload UI',
       restartHostShort: 'Restart DSH',
       reloadUiHint: 'The UI bundle is v{client} while the Host is v{host}; click to reload the UI.',
@@ -1211,9 +1215,10 @@ window.__ModuleLoader__.load({
 
     // Panel geometry belongs to dsh-panel-dock when it is installed. It is an
     // optional dependency: without it the card stays in the left sidebar and
-    // the brand switch offers to install it instead of pretending it can move.
+    // offers to install it instead of pretending it can move. The install
+    // target (dsh-panel-dock@<version>) lives only in lib/panel-dock.mjs on
+    // the Host; the browser bundle never carries a second copy of the pin.
     const PANEL_DOCK_ID = 'codex-advisor';
-    const PANEL_DOCK_SPEC = 'https://github.com/Awenforever/dsh-panel-dock/archive/refs/tags/v0.4.0.tar.gz';
 
     function panelDockApi() {
       try {
@@ -1221,6 +1226,76 @@ window.__ModuleLoader__.load({
       } catch {
         return null;
       }
+    }
+
+    // Does the dock hold *this* card? A dock that is present but does not list
+    // us (reload/HMR gap, or a cleared registry) must not suppress the native
+    // fallback: otherwise neither surface draws the card.
+    function panelDockHolds(dock) {
+      if (!dock) return false;
+      try {
+        return typeof dock.has === 'function' ? dock.has(PANEL_DOCK_ID) === true : true;
+      } catch {
+        return false;
+      }
+    }
+
+    // 'held'    = dock exists and holds this card;
+    // 'present' = dock exists but does not hold the card yet (reload/HMR gap);
+    // 'absent'  = no dock at all (only here does the fallback show the hint).
+    function readPanelDockState() {
+      const dock = panelDockApi();
+      if (!dock) return 'absent';
+      return panelDockHolds(dock) ? 'held' : 'present';
+    }
+
+    // Re-read, never capture: the global is read on every sync; ready/gone
+    // events and dock.subscribe() are the primary path, the timer is only a
+    // backstop for an older dock without those events.
+    function usePanelDockState() {
+      const [state, setState] = React.useState(readPanelDockState());
+      React.useEffect(function () {
+        let disposed = false;
+        let subscribed = null;
+        let unsubscribe = null;
+        let timer = 0;
+        function sync() {
+          if (disposed) return;
+          if (timer) clearTimeout(timer);
+          timer = 0;
+          const dock = panelDockApi();
+          if (dock !== subscribed) {
+            if (unsubscribe) {
+              try { unsubscribe(); } catch { /* the dock may already be gone */ }
+              unsubscribe = null;
+            }
+            subscribed = dock;
+            if (dock && typeof dock.subscribe === 'function') {
+              try { unsubscribe = dock.subscribe(sync); } catch { unsubscribe = null; }
+            }
+          }
+          const next = readPanelDockState();
+          setState(function (previous) { return previous === next ? previous : next; });
+          timer = setTimeout(sync, next === 'absent' ? 250 : 2000);
+        }
+        sync();
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('dsh-panel-dock-ready', sync);
+          window.addEventListener('dsh-panel-dock-gone', sync);
+        }
+        return function () {
+          disposed = true;
+          if (timer) clearTimeout(timer);
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('dsh-panel-dock-ready', sync);
+            window.removeEventListener('dsh-panel-dock-gone', sync);
+          }
+          if (unsubscribe) {
+            try { unsubscribe(); } catch { /* the dock may already be gone */ }
+          }
+        };
+      }, []);
+      return state;
     }
 
     function readDockSide() {
@@ -1234,8 +1309,8 @@ window.__ModuleLoader__.load({
     }
 
     // The glyph must follow a side changed from dsh-panel-dock's own UI. Newer
-    // releases expose subscribe(); our pin (0.4.0) does not, so fall back to a
-    // 1 Hz poll there -- and never poll while the window is hidden.
+    // releases expose subscribe(); older ones fall back to a 1 Hz poll -- and
+    // never poll while the window is hidden.
     function useDockSide() {
       const [side, setSide] = React.useState(readDockSide);
       React.useEffect(function () {
@@ -1590,8 +1665,11 @@ window.__ModuleLoader__.load({
 
       const t = useT(props);
       // docked = rendered inside dsh-panel-dock; the dock owns geometry and the
-      // card only draws its own shell. Otherwise it is the left fallback.
+      // card only draws its own shell. Otherwise it is the left fallback, and
+      // the dock state tells us whether the dock is held / present / absent.
       const docked = props.docked === true;
+      const dockState = docked ? 'held' : (props.dockState || 'absent');
+      const showDockHint = !docked && dockState === 'absent';
       const [dockSide, setDockSide] = useDockSide();
       const placement = docked ? dockSide : 'left';
       const active = props.active !== false;
@@ -1719,13 +1797,14 @@ window.__ModuleLoader__.load({
           : 'var(--dsw-alias-label-secondary)';
       const dockTarget = placement === 'right' ? 'left' : 'right';
       const dockApi = panelDockApi();
+      const dockHeld = docked || panelDockHolds(dockApi);
       // The brand mark doubles as the dock switch: the ChatGPT glyph at rest,
       // the panel glyph while the card or the mark is hovered or focused. No
       // extra control is added, so the header's trailing status/model cluster
-      // keeps its space. Without dsh-panel-dock the same control explains how
-      // to get the feature instead of silently doing nothing.
+      // keeps its space. Without dsh-panel-dock (or while the dock does not
+      // hold this card) the same control opens the install dialog.
       const showSwitch = cardHovered || markHovered;
-      const markLabel = dockApi
+      const markLabel = dockHeld
         ? (placement === 'right' ? t('moveToLeft') : t('moveToRight'))
         : t('installDockHint');
       const markButton = h('button', {
@@ -1735,7 +1814,7 @@ window.__ModuleLoader__.load({
         title: markLabel,
         onClick: () => {
           const dock = panelDockApi();
-          if (!dock) {
+          if (!dock || !panelDockHolds(dock)) {
             setInstallOpen(true);
             return;
           }
@@ -2040,6 +2119,23 @@ window.__ModuleLoader__.load({
         error ? h('span', { title: error, style: { marginLeft: 'auto', color: THEME.error, whiteSpace: 'nowrap' } }, t('error')) : null,
         loading && !snapshot ? h('span', { style: { marginLeft: 'auto', whiteSpace: 'nowrap' } }, t('loading')) : null,
       ) : null,
+      showDockHint ? h('button', {
+        type: 'button',
+        'data-codex-advisor-dock-hint': '',
+        onClick: function () { setInstallOpen(true); },
+        style: {
+          alignSelf: 'flex-start',
+          padding: 0,
+          border: 0,
+          background: 'transparent',
+          color: 'var(--dsw-alias-label-secondary)',
+          fontSize: 10,
+          lineHeight: 1.4,
+          cursor: 'pointer',
+          textAlign: 'left',
+          whiteSpace: 'nowrap',
+        },
+      }, t('installDockRow')) : null,
       updateOpen && modalUpdate ? h(UpdateModal, {
         update: modalUpdate,
         onClose: () => setUpdateOpen(false),
@@ -2060,7 +2156,7 @@ window.__ModuleLoader__.load({
           method: 'POST',
           cache: 'no-store',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify({ spec: PANEL_DOCK_SPEC }),
+          body: JSON.stringify({}),
           signal: controller.signal,
         });
         const body = await response.json().catch(() => ({}));
@@ -2144,13 +2240,14 @@ window.__ModuleLoader__.load({
       }, t('installDockStrong')),
       done ? h('div', { style: { fontSize: 11.5, color: 'var(--dsw-alias-state-success-primary)' } }, t('installDockInstalled')) : null,
       error ? h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-state-error-primary)', wordBreak: 'break-word' } }, `${t('installDockFailed')}: ${error}`) : null,
+      h('div', { style: { fontSize: 10.5, lineHeight: 1.45, color: 'var(--dsw-alias-label-secondary)' } }, t('installDockManual')),
       h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, marginTop: 2 } },
         h('a', {
-          href: 'https://github.com/Awenforever/dsh-panel-dock',
+          href: 'https://github.com/Awenforever/dsh-panel-dock#readme',
           target: '_blank',
           rel: 'noreferrer',
           style: { marginRight: 'auto', fontSize: 10.5, color: 'var(--dsw-alias-link)' },
-        }, t('installDockManual')),
+        }, t('installDockReadme')),
         h('button', {
           type: 'button',
           disabled: busy || done,
@@ -2174,8 +2271,13 @@ window.__ModuleLoader__.load({
     }
 
     // Without the dock the card stays in the left sidebar and cannot move.
+    // This slot stays registered for the life of the plugin; the card itself
+    // returns null while the dock holds 'codex-advisor' (one predicate, so a
+    // dock reload can never leave neither surface drawing).
     function LeftFallback(props) {
-      return h(CodexCard, Object.assign({}, props, { docked: false, active: true }));
+      const dockState = usePanelDockState();
+      if (dockState === 'held') return null;
+      return h(CodexCard, Object.assign({}, props, { docked: false, active: true, dockState }));
     }
 
     function TurnCard(props) {
@@ -2617,28 +2719,90 @@ window.__ModuleLoader__.load({
       ));
     }
 
-    // Register either a panel-dock panel or the left fallback. The dock is
-    // optional; when it appears late the fallback is removed and the real
-    // panel takes over, without reloading the page.
-    function registerPanelSurface(ctx, t) {
-      let disposed = false;
-      let dockDispose = null;
-      let fallbackDispose = null;
-      let timer = 0;
+    // Tracks which dock instance/generation owns the current registration.
+    // A disposer is keyed by id in panel-dock; after an HMR replacement the old
+    // effect's disposer would remove the *new* registration, so only the
+    // generation that made the registration may dispose it.
+    let dockRegistration = { dock: null, generation: 0, dispose: null };
+    let dockGeneration = 0;
 
-      const registerFallback = () => {
-        if (disposed || fallbackDispose) return;
-        fallbackDispose = ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+    // The sidebar slot is the native fallback and is always registered; the
+    // card itself hides while the dock holds it. The dock half keeps retrying
+    // dock.define() while the dock is missing or has lost the card (250 ms ->
+    // 2 s back-off), and re-reads window.__dshPanelDock on every check so a
+    // replaced dock (HMR/disable-enable) is defined again on the new instance.
+    function registerPanelSurface(ctx, t) {
+      try {
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',
           id: 'codex-advisor-card',
           order: 20,
           locale: NS,
           inject: () => ({ t }),
-        }, LeftFallback)) || null;
-      };
+        }, LeftFallback));
+      } catch (err) {
+        try { console.warn('[codex-advisor] fallback slot registration failed', err); } catch { /* ignore */ }
+      }
 
-      const useDock = (dock) => {
-        if (dockDispose || disposed) return;
+      const generation = (dockGeneration += 1);
+      let disposed = false;
+      let timer = 0;
+      let subscribed = null;
+      let unsubscribe = null;
+
+      const clearTimer = () => {
+        if (timer) clearTimeout(timer);
+        timer = 0;
+      };
+      const schedule = (delay) => {
+        clearTimer();
+        if (disposed || typeof setTimeout !== 'function') return;
+        timer = setTimeout(ensure, delay);
+      };
+      const onDockChange = (dock) => {
+        if (disposed) return;
+        if (typeof dock.has === 'function' && dock.has(PANEL_DOCK_ID) !== true) {
+          const current = dockRegistration;
+          if (current.dock === dock && current.generation === generation) {
+            dockRegistration = { dock: null, generation: 0, dispose: null };
+          }
+        }
+        clearTimer();
+        ensure();
+      };
+      function ensure() {
+        if (disposed) return;
+        clearTimer();
+        const dock = panelDockApi();
+        if (dock !== subscribed) {
+          if (unsubscribe) {
+            try { unsubscribe(); } catch { /* the dock may already be gone */ }
+            unsubscribe = null;
+          }
+          subscribed = dock;
+          if (dock && typeof dock.subscribe === 'function') {
+            try { unsubscribe = dock.subscribe(function () { onDockChange(dock); }); } catch { unsubscribe = null; }
+          }
+        }
+        if (!dock || typeof dock.define !== 'function') {
+          // Nothing to define. The fallback (with the quiet hint when the dock
+          // is truly absent) is already drawn by LeftFallback.
+          schedule(250);
+          return;
+        }
+        const current = dockRegistration;
+        const tracked = current.dock === dock && current.generation === generation;
+        const holdsThis = typeof dock.has === 'function' ? dock.has(PANEL_DOCK_ID) === true : tracked;
+        if (tracked && holdsThis) {
+          schedule(2000);
+          return;
+        }
+        if (tracked && !holdsThis) {
+          // The dock is still here but its registry no longer lists this card
+          // (a dock reload can clear it). Forget the stale record and redefine;
+          // nothing is disposed here because the dock already dropped the id.
+          dockRegistration = { dock: null, generation: 0, dispose: null };
+        }
         try {
           const dispose = dock.define({
             id: PANEL_DOCK_ID,
@@ -2651,46 +2815,38 @@ window.__ModuleLoader__.load({
             minWidth: 260,
             component: AdvisorPanel,
           });
-          dockDispose = typeof dispose === 'function' ? dispose : () => {};
-          if (fallbackDispose) {
-            try { fallbackDispose(); } catch { /* ignore */ }
-            fallbackDispose = null;
-          }
+          dockRegistration = { dock, generation, dispose: typeof dispose === 'function' ? dispose : null };
         } catch (err) {
           try { console.warn('[codex-advisor] panel-dock define failed', err); } catch { /* ignore */ }
-          registerFallback();
-        }
-      };
-
-      const poll = (attempt) => {
-        if (disposed || dockDispose) return;
-        const dock = panelDockApi();
-        if (dock && typeof dock.define === 'function') {
-          useDock(dock);
+          schedule(1000);
           return;
         }
-        if (attempt >= 30) return;
-        timer = setTimeout(() => poll(attempt + 1), 100);
-      };
+        schedule(2000);
+      }
 
-      // If the dock is already up, use it without mounting the fallback first;
-      // otherwise show the left card immediately and upgrade in place if the
-      // dock is merely slower to publish its global.
-      const initial = panelDockApi();
-      if (initial && typeof initial.define === 'function') {
-        useDock(initial);
-      } else {
-        registerFallback();
-        poll(0);
+      ensure();
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('dsh-panel-dock-ready', ensure);
+        window.addEventListener('dsh-panel-dock-gone', ensure);
       }
 
       return () => {
         disposed = true;
-        if (timer) clearTimeout(timer);
-        if (dockDispose) try { dockDispose(); } catch { /* ignore */ }
-        if (fallbackDispose) try { fallbackDispose(); } catch { /* ignore */ }
-        dockDispose = null;
-        fallbackDispose = null;
+        clearTimer();
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('dsh-panel-dock-ready', ensure);
+          window.removeEventListener('dsh-panel-dock-gone', ensure);
+        }
+        if (unsubscribe) {
+          try { unsubscribe(); } catch { /* the dock may already be gone */ }
+          unsubscribe = null;
+        }
+        if (dockRegistration.generation !== generation) return;
+        const dispose = dockRegistration.dispose;
+        dockRegistration = { dock: null, generation: 0, dispose: null };
+        if (typeof dispose === 'function') {
+          try { dispose(); } catch { /* the dock may already be gone */ }
+        }
       };
     }
 
@@ -2721,6 +2877,10 @@ window.__ModuleLoader__.load({
             CHATGPT_MARK_PATH,
             readDockSide,
             panelDockApi,
+            panelDockHolds,
+            readPanelDockState,
+            registerPanelSurface,
+            CodexCard,
             en,
             SessionProbe,
             getActiveSession,

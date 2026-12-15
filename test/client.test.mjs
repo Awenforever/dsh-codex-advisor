@@ -59,6 +59,19 @@ test('client follows DSH theme tokens instead of a fixed light palette', () => {
   assert.match(source, /minWidth: 260/);
   assert.match(source, /dock\.toggleSide\(PANEL_DOCK_ID\)/);
   assert.match(source, /dock\.getSide\(PANEL_DOCK_ID\)/);
+  // Companion discovery contract (dsh-panel-dock 1.0.62): one predicate
+  // (dock.has), ready/gone + subscribe, persistent 250ms..2s retry, a quiet
+  // fallback hint row and the install modal; no second copy of the pin.
+  assert.match(source, /function panelDockHolds/);
+  assert.match(source, /dock\.has\(PANEL_DOCK_ID\)/);
+  assert.match(source, /dsh-panel-dock-ready/);
+  assert.match(source, /dsh-panel-dock-gone/);
+  assert.match(source, /schedule\(250\)/);
+  assert.match(source, /schedule\(2000\)/);
+  assert.match(source, /data-codex-advisor-dock-hint/);
+  assert.match(source, /installDockRow/);
+  assert.match(source, /dockRegistration\.generation !== generation/);
+  assert.doesNotMatch(source, /const PANEL_DOCK_SPEC\s*=/);
   assert.match(source, /install-panel-dock/);
   assert.match(source, /installDockStrong/);
   assert.match(source, /data-codex-advisor-install-modal/);
@@ -213,6 +226,64 @@ test('client registers, renders, and resolves split-pane session focus', () => {
   newer.props.onClick();
   assert.equal(reloads, 1, 'only a client-older mismatch may reload the page');
   delete global.window.location;
+
+  // Fallback predicate: the dock holding this card suppresses the native card;
+  // a dock that is present but does not hold it keeps the fallback without the
+  // hint; only an absent dock shows the quiet discovery row.
+  assert.equal(typeof hooks.panelDockHolds, 'function');
+  const holdingDock = { has: (id) => id === 'codex-advisor' };
+  assert.equal(hooks.panelDockHolds(holdingDock), true);
+  assert.equal(hooks.panelDockHolds({ has: () => false }), false);
+  assert.equal(hooks.panelDockHolds(null), false);
+  global.window.__dshPanelDock = holdingDock;
+  assert.equal(hooks.LeftFallback({ t }), null);
+  global.window.__dshPanelDock = { has: () => false };
+  const presentFallback = hooks.LeftFallback({ t });
+  assert.equal(presentFallback.props.dockState, 'present');
+  delete global.window.__dshPanelDock;
+  const absentFallback = hooks.LeftFallback({ t });
+  assert.equal(absentFallback.props.dockState, 'absent');
+
+  // Registering once keeps the fallback slot always mounted, defines once on
+  // the held dock, follows ready/gone through a replacement dock instance and
+  // disposes only its own generation.
+  const dockCalls = [];
+  const windowListeners = new Map();
+  const oldAdd = global.window.addEventListener;
+  const oldRemove = global.window.removeEventListener;
+  global.window.addEventListener = (name, fn) => windowListeners.set(name, fn);
+  global.window.removeEventListener = (name) => windowListeners.delete(name);
+  const testCtx = { slots: { inject: (name, fn) => fn() || (() => {}), register: () => () => {} } };
+  const firstDock = {
+    has: (id) => id === 'codex-advisor',
+    define(def) { dockCalls.push(def); return () => {}; },
+    subscribe() { return () => {}; },
+  };
+  global.window.__dshPanelDock = firstDock;
+  const disposeSurface = hooks.registerPanelSurface(testCtx, t);
+  assert.equal(dockCalls.length, 1);
+  assert.equal(dockCalls[0].id, 'codex-advisor');
+  assert.ok(windowListeners.has('dsh-panel-dock-ready'));
+  assert.ok(windowListeners.has('dsh-panel-dock-gone'));
+  // The dock loses our registration in place (reload): define again on the same dock.
+  firstDock.has = () => false;
+  windowListeners.get('dsh-panel-dock-ready')();
+  assert.equal(dockCalls.length, 2);
+  // A completely new dock instance is defined on, never on the replaced one.
+  const secondDock = {
+    has: (id) => id === 'codex-advisor',
+    define(def) { dockCalls.push(def); return () => {}; },
+    subscribe() { return () => {}; },
+  };
+  global.window.__dshPanelDock = secondDock;
+  windowListeners.get('dsh-panel-dock-ready')();
+  assert.equal(dockCalls.length, 3);
+  global.window.__dshPanelDock = undefined;
+  windowListeners.get('dsh-panel-dock-gone')();
+  disposeSurface();
+  assert.equal(windowListeners.size, 0);
+  if (oldAdd === undefined) delete global.window.addEventListener; else global.window.addEventListener = oldAdd;
+  if (oldRemove === undefined) delete global.window.removeEventListener; else global.window.removeEventListener = oldRemove;
 
   const fakeElement = (name, parent, attrs = {}) => {
     const node = {
