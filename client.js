@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
     // Bumped with every release. The Host reports its own running version in
     // snapshot.source.version; a difference means the renderer still runs an
     // older bundle (reload) or a newer bundle than the Host (restart DSH).
-    const CLIENT_VERSION = '0.11.15';
+    const CLIENT_VERSION = '0.11.16';
 
     let fallbackT = (key) => key;
     let activeSessionId = null;
@@ -1379,6 +1379,18 @@ window.__ModuleLoader__.load({
       return stack;
     }
 
+    // After a real dock HMR the fallback may briefly render into the stack
+    // before the replacement dock takes the card back. Remove the now-empty
+    // stack if we own it; a stack another card is using (or created) stays.
+    function releaseCardStack(stack) {
+      if (!stack || typeof stack !== 'object') return;
+      if (typeof stack.getAttribute === 'function' && stack.getAttribute('data-dsh-card-stack-owner') !== 'dsh-codex-advisor') return;
+      if (typeof stack.childElementCount === 'number' && stack.childElementCount > 0) return;
+      if (stack.parentNode && typeof stack.parentNode.removeChild === 'function') {
+        stack.parentNode.removeChild(stack);
+      }
+    }
+
     function readDockSide() {
       const dock = panelDockApi();
       if (!dock || typeof dock.getSide !== 'function') return 'left';
@@ -2423,6 +2435,12 @@ window.__ModuleLoader__.load({
         return function () {
           disposed = true;
           clearInterval(timer);
+          const stale = current;
+          if (stale) {
+            const release = function () { releaseCardStack(stale); };
+            if (typeof setTimeout === 'function') setTimeout(release, 0);
+            else release();
+          }
         };
       }, [dockState]);
       if (dockState === 'held') return null;
@@ -3033,6 +3051,7 @@ window.__ModuleLoader__.load({
             registerPanelSurface,
             ensureCardStack,
             findCardStack,
+            releaseCardStack,
             CARD_STACK_ORDER,
             DOCK_HINT_DISMISSED_KEY,
             readHintDismissedVersion,

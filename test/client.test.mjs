@@ -87,6 +87,9 @@ test('client follows DSH theme tokens instead of a fixed light palette', () => {
   assert.match(source, /stack\.style\.gap = CARD_STACK_GAP \+ 'px'/);
   assert.match(source, /stack\.style\.width = '100%'/);
   assert.match(source, /order: CARD_STACK_ORDER/);
+  assert.match(source, /function releaseCardStack/);
+  assert.match(source, /removeChild\(stack\)/);
+  assert.match(source, /setTimeout\(release, 0\)/);
   assert.match(source, /dockRegistration\.generation !== generation/);
   assert.doesNotMatch(source, /const PANEL_DOCK_SPEC\s*=/);
   assert.match(source, /install-panel-dock/);
@@ -324,6 +327,18 @@ test('client registers, renders, and resolves split-pane session focus', () => {
   assert.deepEqual(footArea.children.map((c) => (c === footerActions ? 'actions' : c === stack ? 'stack' : c === settingsArea ? 'settings' : '?')), ['actions', 'stack', 'settings']);
   assert.equal(hooks.ensureCardStack(), stack, 'a second call reuses the same stack node');
   assert.equal(footArea.children.length, 3);
+  // releaseCardStack removes only an empty stack owned by this plugin; a
+  // shared stack (another owner) or one still holding cards stays in the DOM.
+  const removedStacks = [];
+  const ownedEmpty = { attrs: { 'data-dsh-card-stack-owner': 'dsh-codex-advisor' }, childElementCount: 0, parentNode: { removeChild(n) { removedStacks.push(n); } }, getAttribute(n) { return this.attrs[n] ?? null; } };
+  hooks.releaseCardStack(ownedEmpty);
+  assert.deepEqual(removedStacks, [ownedEmpty]);
+  let removedOthers = 0;
+  const fakeParent = { removeChild() { removedOthers += 1; } };
+  hooks.releaseCardStack({ attrs: { 'data-dsh-card-stack-owner': 'dsh-loci' }, childElementCount: 0, parentNode: fakeParent, getAttribute(n) { return this.attrs[n] ?? null; } });
+  hooks.releaseCardStack({ attrs: { 'data-dsh-card-stack-owner': 'dsh-codex-advisor' }, childElementCount: 1, parentNode: fakeParent, getAttribute(n) { return this.attrs[n] ?? null; } });
+  hooks.releaseCardStack(null);
+  assert.equal(removedOthers, 0);
   global.document = oldDocument;
   if (oldDocument === undefined) delete global.document;
 
