@@ -69,6 +69,12 @@ test('client follows DSH theme tokens instead of a fixed light palette', () => {
   assert.match(source, /schedule\(250\)/);
   assert.match(source, /schedule\(2000\)/);
   assert.match(source, /data-codex-advisor-dock-hint/);
+  assert.match(source, /data-codex-advisor-dock-hint-close/);
+  assert.match(source, /data-codex-advisor-dock-hint-row/);
+  assert.match(source, /DOCK_HINT_DISMISSED_KEY = 'dsh-codex-advisor\.dock-hint\.dismissed-version'/);
+  assert.match(source, /readHintDismissedVersion\(\) === CLIENT_VERSION/);
+  assert.ok(source.includes("Better with dsh-panel-dock — or click the card\\'s top-left logo to install →"));
+  assert.ok(source.includes('配合 dsh-panel-dock 停靠到右侧，或点击卡片内左上角 logo 安装 →'));
   assert.match(source, /installDockRow/);
   // Fallback without the dock: shared vertical stack, full-width card, CSS order.
   assert.match(source, /createPortal/);
@@ -320,6 +326,52 @@ test('client registers, renders, and resolves split-pane session focus', () => {
   assert.equal(footArea.children.length, 3);
   global.document = oldDocument;
   if (oldDocument === undefined) delete global.document;
+
+  // Fallback hint: right-end × dismisses the row and remembers the plugin
+  // version (not a timestamp); the same version stays hidden, an older stored
+  // version (i.e. after a plugin upgrade) shows the hint once again.
+  const findNode = (el, pred) => {
+    if (!el || typeof el !== 'object') return null;
+    if (pred(el)) return el;
+    const kids = Array.isArray(el.children) ? el.children : [];
+    for (const k of kids) {
+      for (const kk of Array.isArray(k) ? k : [k]) {
+        const found = findNode(kk, pred);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  const hasHint = (node) => Boolean(findNode(node, (n) => n.props && n.props['data-codex-advisor-dock-hint'] !== undefined));
+  const oldStorage = global.localStorage;
+  const storage = {
+    store: {},
+    getItem(k) { return Object.prototype.hasOwnProperty.call(this.store, k) ? this.store[k] : null; },
+    setItem(k, v) { this.store[k] = String(v); },
+  };
+  global.localStorage = storage;
+  assert.equal(hooks.DOCK_HINT_DISMISSED_KEY, 'dsh-codex-advisor.dock-hint.dismissed-version');
+  assert.equal(hooks.readHintDismissedVersion(), '');
+  const renderCard = () => { const el = hooks.LeftFallback({ t }); return el.type(el.props); };
+  let rootNow = renderCard();
+  let hintNode = findNode(rootNow, (n) => n.props && n.props['data-codex-advisor-dock-hint'] !== undefined);
+  let closeNode = findNode(rootNow, (n) => n.props && n.props['data-codex-advisor-dock-hint-close'] !== undefined);
+  assert.ok(hintNode, 'hint shows for the current version when never dismissed');
+  assert.ok(closeNode, 'hint row has a right-end close control');
+  assert.equal(closeNode.children[0], '×');
+  assert.equal(closeNode.props['aria-label'], 'installDockDismiss');
+  let stopped = 0;
+  closeNode.props.onClick({ stopPropagation() { stopped += 1; } });
+  assert.equal(stopped, 1, 'close click stops propagation (does not open the install dialog)');
+  assert.equal(storage.store[hooks.DOCK_HINT_DISMISSED_KEY], hooks.CLIENT_VERSION);
+  assert.equal(hasHint(renderCard()), false, 'same plugin version: dismissed hint stays hidden');
+  storage.store[hooks.DOCK_HINT_DISMISSED_KEY] = '0.0.1';
+  assert.equal(hasHint(renderCard()), true, 'older dismissed version: hint shows again after upgrade');
+  global.localStorage = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
+  assert.equal(hooks.readHintDismissedVersion(), '');
+  hooks.writeHintDismissedVersion('0.11.15');
+  assert.equal(hasHint(renderCard()), true, 'unavailable storage degrades to showing the hint');
+  if (oldStorage === undefined) delete global.localStorage; else global.localStorage = oldStorage;
 
   // Registering once keeps the fallback slot always mounted, defines once on
   // the held dock, follows ready/gone through a replacement dock instance and

@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
     // Bumped with every release. The Host reports its own running version in
     // snapshot.source.version; a difference means the renderer still runs an
     // older bundle (reload) or a newer bundle than the Host (restart DSH).
-    const CLIENT_VERSION = '0.11.14';
+    const CLIENT_VERSION = '0.11.15';
 
     let fallbackT = (key) => key;
     let activeSessionId = null;
@@ -275,7 +275,8 @@ window.__ModuleLoader__.load({
       moveToLeft: '移到左侧栏',
       moveToRight: '移到右侧面板',
       installDockHint: '配合 dsh-panel-dock 停靠到对话右侧',
-      installDockRow: '配合 dsh-panel-dock 停靠到右侧 →',
+      installDockRow: '配合 dsh-panel-dock 停靠到右侧，或点击卡片内左上角 logo 安装 →',
+      installDockDismiss: '关闭提示',
       installDockTitle: '把 Codex 顾问停靠到对话右侧',
       installDockBody: 'dsh-panel-dock 是可选的配套插件：装上后卡片可停靠到对话右侧列、记住左右位置，并由它画共享外框。不装也能在左侧栏照常使用。',
       installDockStrong: '只有点击下面的按钮才会安装：通过 DSH 插件管理器安装 npm 上的 dsh-panel-dock；不需要改任何配置，也不会静默安装。',
@@ -352,7 +353,8 @@ window.__ModuleLoader__.load({
       moveToLeft: 'Move to left sidebar',
       moveToRight: 'Move to right panel',
       installDockHint: 'Dock beside the conversation with dsh-panel-dock',
-      installDockRow: 'Better with dsh-panel-dock →',
+      installDockRow: 'Better with dsh-panel-dock — or click the card\'s top-left logo to install →',
+      installDockDismiss: 'Dismiss hint',
       installDockTitle: 'Dock Codex Advisor beside the conversation',
       installDockBody: 'dsh-panel-dock is an optional companion: with it the card can sit in the right-hand column beside the conversation, remember its left/right side, and use the shared dock-drawn frame. Without it the card keeps working in the left sidebar.',
       installDockStrong: 'Nothing is installed until you click the button below: it installs dsh-panel-dock from npm through DSH plugin manager. There is nothing to configure, and nothing is installed silently.',
@@ -1319,6 +1321,28 @@ window.__ModuleLoader__.load({
     const CARD_STACK_ORDER = 20;
     const CARD_STACK_GAP = 8;
 
+    // The quiet fallback hint can be dismissed. We remember which plugin
+    // version was dismissed (not a timestamp): the same version stays quiet,
+    // and a newer bundle shows the hint once again. No network probing.
+    const DOCK_HINT_DISMISSED_KEY = 'dsh-codex-advisor.dock-hint.dismissed-version';
+
+    function readHintDismissedVersion() {
+      try {
+        if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return '';
+        return localStorage.getItem(DOCK_HINT_DISMISSED_KEY) || '';
+      } catch {
+        return '';
+      }
+    }
+
+    function writeHintDismissedVersion(version) {
+      try {
+        if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+          localStorage.setItem(DOCK_HINT_DISMISSED_KEY, version);
+        }
+      } catch { /* storage disabled: the hint simply shows again next mount */ }
+    }
+
     function findCardStack() {
       return typeof document !== 'undefined' && typeof document.querySelector === 'function'
         ? document.querySelector('[' + CARD_STACK_ATTR + ']')
@@ -1726,7 +1750,14 @@ window.__ModuleLoader__.load({
       // the dock state tells us whether the dock is held / present / absent.
       const docked = props.docked === true;
       const dockState = docked ? 'held' : (props.dockState || 'absent');
-      const showDockHint = !docked && dockState === 'absent';
+      // Dismissing the quiet row is remembered per plugin version; a newer
+      // bundle (different CLIENT_VERSION) is allowed to show it once again.
+      const [hintDismissed, setHintDismissed] = React.useState(readHintDismissedVersion() === CLIENT_VERSION);
+      const showDockHint = !docked && dockState === 'absent' && !hintDismissed;
+      const dismissDockHint = function () {
+        writeHintDismissedVersion(CLIENT_VERSION);
+        setHintDismissed(true);
+      };
       const [dockSide, setDockSide] = useDockSide();
       const placement = docked ? dockSide : 'left';
       const active = props.active !== false;
@@ -2176,23 +2207,56 @@ window.__ModuleLoader__.load({
         error ? h('span', { title: error, style: { marginLeft: 'auto', color: THEME.error, whiteSpace: 'nowrap' } }, t('error')) : null,
         loading && !snapshot ? h('span', { style: { marginLeft: 'auto', whiteSpace: 'nowrap' } }, t('loading')) : null,
       ) : null,
-      showDockHint ? h('button', {
-        type: 'button',
-        'data-codex-advisor-dock-hint': '',
-        onClick: function () { setInstallOpen(true); },
+      showDockHint ? h('div', {
+        'data-codex-advisor-dock-hint-row': '',
         style: {
-          alignSelf: 'flex-start',
-          padding: 0,
-          border: 0,
-          background: 'transparent',
-          color: 'var(--dsw-alias-label-secondary)',
-          fontSize: 10,
-          lineHeight: 1.4,
-          cursor: 'pointer',
-          textAlign: 'left',
-          whiteSpace: 'nowrap',
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: 6,
+          alignSelf: 'stretch',
+          minWidth: 0,
         },
-      }, t('installDockRow')) : null,
+      },
+        h('button', {
+          type: 'button',
+          'data-codex-advisor-dock-hint': '',
+          onClick: function () { setInstallOpen(true); },
+          style: {
+            flex: '1 1 auto',
+            minWidth: 0,
+            padding: 0,
+            border: 0,
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-secondary)',
+            fontSize: 10,
+            lineHeight: 1.45,
+            cursor: 'pointer',
+            textAlign: 'left',
+            whiteSpace: 'normal',
+            overflowWrap: 'anywhere',
+          },
+        }, t('installDockRow')),
+        h('button', {
+          type: 'button',
+          'data-codex-advisor-dock-hint-close': '',
+          'aria-label': t('installDockDismiss'),
+          title: t('installDockDismiss'),
+          onClick: function (event) {
+            if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+            dismissDockHint();
+          },
+          style: {
+            flex: '0 0 auto',
+            padding: '0 2px',
+            marginTop: -1,
+            border: 0,
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-secondary)',
+            fontSize: 12,
+            lineHeight: 1.2,
+            cursor: 'pointer',
+          },
+        }, '×')) : null,
       updateOpen && modalUpdate ? h(UpdateModal, {
         update: modalUpdate,
         onClose: () => setUpdateOpen(false),
@@ -2970,6 +3034,9 @@ window.__ModuleLoader__.load({
             ensureCardStack,
             findCardStack,
             CARD_STACK_ORDER,
+            DOCK_HINT_DISMISSED_KEY,
+            readHintDismissedVersion,
+            writeHintDismissedVersion,
             CodexCard,
             en,
             SessionProbe,
