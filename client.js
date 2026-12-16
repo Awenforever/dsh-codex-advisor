@@ -3,6 +3,17 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
+    // The sidebar footer slot is a row. Without dsh-panel-dock the card is
+    // portaled into the shared vertical [data-dsh-card-stack] instead, so
+    // several fallback cards stack full-width. The DSH client loader exposes
+    // react-dom (dsh-panel-dock relies on it); if a host ever lacks it the
+    // card still renders inline in its slot.
+    const createPortal = (() => {
+      try {
+        const dom = require('react-dom');
+        return dom && typeof dom.createPortal === 'function' ? dom.createPortal : null;
+      } catch { return null; }
+    })();
     const NS = 'dsh-codex-advisor';
     const SNAPSHOT_ENDPOINT = 'plugins/dsh-codex-advisor/snapshot';
     const HISTORY_ENDPOINT = 'plugins/dsh-codex-advisor/history';
@@ -10,7 +21,7 @@ window.__ModuleLoader__.load({
     // Bumped with every release. The Host reports its own running version in
     // snapshot.source.version; a difference means the renderer still runs an
     // older bundle (reload) or a newer bundle than the Host (restart DSH).
-    const CLIENT_VERSION = '0.11.13';
+    const CLIENT_VERSION = '0.11.14';
 
     let fallbackT = (key) => key;
     let activeSessionId = null;
@@ -1298,6 +1309,52 @@ window.__ModuleLoader__.load({
       return state;
     }
 
+    // Shared vertical stack at the bottom of the left sidebar, above the user
+    // footer. dsh-panel-dock owns the docked path; this is only the no-dock
+    // fallback shared by the sidebar cards: whoever arrives first creates the
+    // node, later cards reuse it and sort by CSS order (loci 10, codex-advisor
+    // 20, ustc-quota 30).
+    const CARD_STACK_ATTR = 'data-dsh-card-stack';
+    const CARD_STACK_VALUE = 'sidebar-footer-stack';
+    const CARD_STACK_ORDER = 20;
+    const CARD_STACK_GAP = 8;
+
+    function findCardStack() {
+      return typeof document !== 'undefined' && typeof document.querySelector === 'function'
+        ? document.querySelector('[' + CARD_STACK_ATTR + ']')
+        : null;
+    }
+
+    function ensureCardStack() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const existing = findCardStack();
+      if (existing) return existing;
+      const footer = typeof document.querySelector === 'function'
+        ? document.querySelector('[data-slot="sidebar.footer.action"]')
+        : null;
+      const footerActions = footer && footer.parentElement;
+      const footerArea = footerActions && footerActions.parentElement;
+      if (!footerArea) return null;
+      const stack = document.createElement('div');
+      stack.setAttribute(CARD_STACK_ATTR, CARD_STACK_VALUE);
+      stack.setAttribute('data-dsh-card-stack-owner', 'dsh-codex-advisor');
+      stack.style.display = 'flex';
+      stack.style.flexDirection = 'column';
+      stack.style.gap = CARD_STACK_GAP + 'px';
+      stack.style.width = '100%';
+      stack.style.minWidth = '0';
+      // The sidebar footer area is a column: footerActions (the row that used
+      // to hold the cards) followed by the user/settings footer. The stack
+      // goes right between them, so it sits at the bottom of the sidebar above
+      // the user footer.
+      if (footerActions.parentElement === footerArea && footerActions.nextSibling) {
+        footerArea.insertBefore(stack, footerActions.nextSibling);
+      } else {
+        footerArea.appendChild(stack);
+      }
+      return stack;
+    }
+
     function readDockSide() {
       const dock = panelDockApi();
       if (!dock || typeof dock.getSide !== 'function') return 'left';
@@ -1932,10 +1989,10 @@ window.__ModuleLoader__.load({
           if (key !== 'style' && key !== 'docked') dockRest[key] = props[key];
         }
       }
-      // Fallback stays in normal flow: it is an ordinary sidebar footer card and
-      // the host's footer row decides where it sits. No fixed positioning and no
-      // host-ancestor rewriting.
-      const fallbackStyle = docked ? null : { width: '100%' };
+      // Fallback stays in normal flow inside the shared [data-dsh-card-stack]
+      // column: full width so it never squeezes beside another card, CSS order
+      // 20 between loci (10) and ustc-quota (30).
+      const fallbackStyle = docked ? null : { width: '100%', margin: 0, order: CARD_STACK_ORDER, flex: '0 0 auto' };
       const rootStyle = Object.assign({
         minWidth: 0,
         boxSizing: 'border-box',
@@ -2270,14 +2327,44 @@ window.__ModuleLoader__.load({
       return h(CodexCard, Object.assign({}, props, { docked: true }));
     }
 
-    // Without the dock the card stays in the left sidebar and cannot move.
-    // This slot stays registered for the life of the plugin; the card itself
-    // returns null while the dock holds 'codex-advisor' (one predicate, so a
-    // dock reload can never leave neither surface drawing).
+    // Without the dock the card lives in the shared vertical card stack (see
+    // ensureCardStack) instead of the footer row, so several cards stack
+    // full-width without squeezing each other. This slot stays registered for
+    // the life of the plugin; the card itself returns null while the dock
+    // holds 'codex-advisor' (one predicate, so a dock reload can never leave
+    // neither surface drawing). Docking wins whenever the dock holds us.
     function LeftFallback(props) {
       const dockState = usePanelDockState();
+      const [stack, setStack] = React.useState(null);
+      React.useLayoutEffect(function () {
+        if (dockState === 'held' || !createPortal) {
+          setStack(null);
+          return undefined;
+        }
+        let disposed = false;
+        let current = null;
+        function sync() {
+          if (disposed) return;
+          let next = current;
+          if (!next || next.isConnected === false) next = ensureCardStack();
+          if (next !== current) {
+            current = next;
+            setStack(next);
+          }
+        }
+        sync();
+        // The sidebar may re-render and drop an untracked node, or another card
+        // may replace the stack; a slow check puts the portal back in place.
+        const timer = setInterval(sync, 1500);
+        return function () {
+          disposed = true;
+          clearInterval(timer);
+        };
+      }, [dockState]);
       if (dockState === 'held') return null;
-      return h(CodexCard, Object.assign({}, props, { docked: false, active: true, dockState }));
+      const card = h(CodexCard, Object.assign({}, props, { docked: false, active: true, dockState }));
+      if (createPortal && stack) return createPortal(card, stack);
+      return card;
     }
 
     function TurnCard(props) {
@@ -2880,6 +2967,9 @@ window.__ModuleLoader__.load({
             panelDockHolds,
             readPanelDockState,
             registerPanelSurface,
+            ensureCardStack,
+            findCardStack,
+            CARD_STACK_ORDER,
             CodexCard,
             en,
             SessionProbe,

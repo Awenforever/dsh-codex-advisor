@@ -70,6 +70,17 @@ test('client follows DSH theme tokens instead of a fixed light palette', () => {
   assert.match(source, /schedule\(2000\)/);
   assert.match(source, /data-codex-advisor-dock-hint/);
   assert.match(source, /installDockRow/);
+  // Fallback without the dock: shared vertical stack, full-width card, CSS order.
+  assert.match(source, /createPortal/);
+  assert.match(source, /data-dsh-card-stack/);
+  assert.match(source, /sidebar-footer-stack/);
+  assert.match(source, /CARD_STACK_ORDER = 20/);
+  assert.match(source, /data-slot="sidebar\.footer\.action"/);
+  assert.match(source, /stack\.style\.display = 'flex'/);
+  assert.match(source, /stack\.style\.flexDirection = 'column'/);
+  assert.match(source, /stack\.style\.gap = CARD_STACK_GAP \+ 'px'/);
+  assert.match(source, /stack\.style\.width = '100%'/);
+  assert.match(source, /order: CARD_STACK_ORDER/);
   assert.match(source, /dockRegistration\.generation !== generation/);
   assert.doesNotMatch(source, /const PANEL_DOCK_SPEC\s*=/);
   assert.match(source, /install-panel-dock/);
@@ -243,6 +254,72 @@ test('client registers, renders, and resolves split-pane session focus', () => {
   delete global.window.__dshPanelDock;
   const absentFallback = hooks.LeftFallback({ t });
   assert.equal(absentFallback.props.dockState, 'absent');
+  // The fallback card is full-width and ordered 20 in the shared vertical stack.
+  const absentRoot = absentFallback.type(absentFallback.props);
+  assert.equal(absentRoot.props.style.width, '100%');
+  assert.equal(absentRoot.props.style.margin, 0);
+  assert.equal(absentRoot.props.style.order, 20);
+
+  // Shared [data-dsh-card-stack]: created above the user/settings footer inside
+  // the sidebar footer area when missing, reused when another card made it.
+  const makeNode = (tag, attrs = {}) => ({
+    tagName: tag.toUpperCase(),
+    attrs: { ...attrs },
+    style: {},
+    children: [],
+    parentElement: null,
+    setAttribute(name, value) { this.attrs[name] = String(value); },
+    getAttribute(name) { return this.attrs[name] ?? null; },
+    get nextSibling() {
+      if (!this.parentElement) return null;
+      const i = this.parentElement.children.indexOf(this);
+      return i >= 0 ? (this.parentElement.children[i + 1] ?? null) : null;
+    },
+    insertBefore(child, ref) {
+      if (child.parentElement) {
+        const i = child.parentElement.children.indexOf(child);
+        if (i >= 0) child.parentElement.children.splice(i, 1);
+      }
+      child.parentElement = this;
+      const i = ref ? this.children.indexOf(ref) : -1;
+      if (i < 0) this.children.push(child); else this.children.splice(i, 0, child);
+      return child;
+    },
+    appendChild(child) { return this.insertBefore(child, null); },
+  });
+  const oldDocument = global.document;
+  let footerSlot = null;
+  let footArea = null;
+  global.document = {
+    querySelector(selector) {
+      if (!footArea) return null;
+      if (selector === '[data-dsh-card-stack]') return footArea.children.find((c) => c.attrs['data-dsh-card-stack'] !== undefined) || null;
+      if (selector === '[data-slot="sidebar.footer.action"]') return footerSlot;
+      return null;
+    },
+    createElement(tag) { return makeNode(tag); },
+  };
+  assert.equal(hooks.ensureCardStack(), null, 'no sidebar footer yet -> no crash, no stack');
+  footArea = makeNode('div');
+  const footerActions = makeNode('div');
+  const settingsArea = makeNode('div');
+  footArea.appendChild(footerActions);
+  footArea.appendChild(settingsArea);
+  footerSlot = makeNode('div', { 'data-slot': 'sidebar.footer.action' });
+  footerActions.appendChild(footerSlot);
+  const stack = hooks.ensureCardStack();
+  assert.ok(stack);
+  assert.equal(stack.attrs['data-dsh-card-stack'], 'sidebar-footer-stack');
+  assert.equal(stack.attrs['data-dsh-card-stack-owner'], 'dsh-codex-advisor');
+  assert.equal(stack.style.display, 'flex');
+  assert.equal(stack.style.flexDirection, 'column');
+  assert.equal(stack.style.gap, '8px');
+  assert.equal(stack.style.width, '100%');
+  assert.deepEqual(footArea.children.map((c) => (c === footerActions ? 'actions' : c === stack ? 'stack' : c === settingsArea ? 'settings' : '?')), ['actions', 'stack', 'settings']);
+  assert.equal(hooks.ensureCardStack(), stack, 'a second call reuses the same stack node');
+  assert.equal(footArea.children.length, 3);
+  global.document = oldDocument;
+  if (oldDocument === undefined) delete global.document;
 
   // Registering once keeps the fallback slot always mounted, defines once on
   // the held dock, follows ready/gone through a replacement dock instance and

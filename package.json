@@ -1,7 +1,7 @@
 {
   "name": "dsh-codex-advisor",
-  "version": "0.11.13",
-  "description": "Persistent Codex advisor threads for DeepSeek Harness sessions, with a Codex trail, a sidebar status card, and model/effort provenance. Pairs with dsh-panel-dock to dock it beside the conversation.",
+  "version": "0.11.14",
+  "description": "Persistent Codex advisor threads for DeepSeek Harness sessions, with a Codex trail, a sidebar status card, and model/effort provenance. Pairs with dsh-panel-dock to dock it beside the conversation; without the dock the card joins the shared vertical sidebar footer stack.",
   "private": false,
   "type": "module",
   "main": "index.js",
