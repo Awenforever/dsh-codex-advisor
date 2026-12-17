@@ -167,7 +167,7 @@ test('the screenshot harness keeps SVG camelCase attributes intact', () => {
   assert.match(harness, /SVG_CAMEL\.has\(key\)/);
 });
 
-test('client registers, renders, and resolves split-pane session focus', () => {
+test('client registers, renders, and resolves split-pane session focus', async () => {
   const components = new Map();
   const elements = [];
   const React = {
@@ -428,6 +428,43 @@ test('client registers, renders, and resolves split-pane session focus', () => {
   assert.equal(windowListeners.size, 0);
   if (oldAdd === undefined) delete global.window.addEventListener; else global.window.addEventListener = oldAdd;
   if (oldRemove === undefined) delete global.window.removeEventListener; else global.window.removeEventListener = oldRemove;
+
+  // dsh-panel-dock emits synchronously from define()/dispose() while iterating
+  // its subscriber set. Our own subscribe callback re-enters ensure() during
+  // that emit; define() must be called exactly once (0.11.16 and earlier recursed
+  // into define() again -> RangeError: Maximum call stack size exceeded).
+  {
+    const syncListeners = new Set();
+    let registered = false;
+    let defineCount = 0;
+    const syncEmit = () => { for (const fn of [...syncListeners]) fn(); };
+    const syncDock = {
+      has: (id) => registered && id === 'codex-advisor',
+      define() {
+        defineCount += 1;
+        if (defineCount > 20) throw new RangeError('Maximum call stack size exceeded');
+        registered = true;
+        syncEmit();
+        return () => { registered = false; syncEmit(); };
+      },
+      subscribe(fn) { syncListeners.add(fn); return () => syncListeners.delete(fn); },
+    };
+    global.window.__dshPanelDock = syncDock;
+    const syncSurface = hooks.registerPanelSurface(testCtx, t);
+    assert.equal(defineCount, 1, 'synchronous emit during define must not re-enter define');
+    assert.equal(registered, true);
+    assert.equal(syncListeners.size, 1);
+    // The dock drops our registration and emits: the deferred check re-defines once.
+    registered = false;
+    syncEmit();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(defineCount, 2, 'deferred ensure re-defines once after the dock drops us');
+    assert.equal(registered, true);
+    syncSurface();
+    assert.equal(registered, false);
+    assert.equal(syncListeners.size, 0);
+    delete global.window.__dshPanelDock;
+  }
 
   const fakeElement = (name, parent, attrs = {}) => {
     const node = {

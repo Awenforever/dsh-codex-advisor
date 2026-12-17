@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
     // Bumped with every release. The Host reports its own running version in
     // snapshot.source.version; a difference means the renderer still runs an
     // older bundle (reload) or a newer bundle than the Host (restart DSH).
-    const CLIENT_VERSION = '0.11.16';
+    const CLIENT_VERSION = '0.11.17';
 
     let fallbackT = (key) => key;
     let activeSessionId = null;
@@ -2936,8 +2936,10 @@ window.__ModuleLoader__.load({
             dockRegistration = { dock: null, generation: 0, dispose: null };
           }
         }
-        clearTimer();
-        ensure();
+        // dsh-panel-dock emits synchronously from define()/dispose() while its
+        // listener set is being iterated. Re-entering ensure() there would call
+        // define() from inside define() (unbounded recursion); defer the check.
+        schedule(0);
       };
       function ensure() {
         if (disposed) return;
@@ -2972,6 +2974,14 @@ window.__ModuleLoader__.load({
           // nothing is disposed here because the dock already dropped the id.
           dockRegistration = { dock: null, generation: 0, dispose: null };
         }
+        // Record that this generation is defining BEFORE calling define().
+        // define() synchronously emits to every dock.subscribe listener, and our
+        // own listener runs ensure() again during that emit. With no record yet
+        // the re-entrant call would see an untracked dock and call define()
+        // again -> RangeError: Maximum call stack size exceeded. The record is
+        // replaced with the real disposer once define() returns (or cleared if
+        // it throws).
+        dockRegistration = { dock, generation, dispose: null };
         try {
           const dispose = dock.define({
             id: PANEL_DOCK_ID,
@@ -2984,8 +2994,13 @@ window.__ModuleLoader__.load({
             minWidth: 260,
             component: AdvisorPanel,
           });
-          dockRegistration = { dock, generation, dispose: typeof dispose === 'function' ? dispose : null };
+          if (dockRegistration.dock === dock && dockRegistration.generation === generation && dockRegistration.dispose === null) {
+            dockRegistration = { dock, generation, dispose: typeof dispose === 'function' ? dispose : null };
+          }
         } catch (err) {
+          if (dockRegistration.dock === dock && dockRegistration.generation === generation && dockRegistration.dispose === null) {
+            dockRegistration = { dock: null, generation: 0, dispose: null };
+          }
           try { console.warn('[codex-advisor] panel-dock define failed', err); } catch { /* ignore */ }
           schedule(1000);
           return;

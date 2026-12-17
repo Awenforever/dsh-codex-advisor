@@ -4,7 +4,7 @@ A persistent **Codex advisor** for [DeepSeek Harness](https://github.com/deepsee
 
 One DSH session can keep several labeled Codex threads. Continue a thread for the same objective, or start another for a different aspect or model class. Codex runs through the official `codex app-server` protocol under your existing ChatGPT/Codex login, so it uses your Codex quota rather than a separate API key.
 
-> **Current release: 0.11.16.** Tested with DSH `0.2.2-rc.5`, `0.3.0-rc.1` and `0.3.0-rc.2` on Windows 11, and exercised on Linux and macOS CI with Codex CLI `0.166.0-alpha.5.1`. See [Compatibility](#compatibility). 0.11.14 added the shared vertical sidebar footer stack (`[data-dsh-card-stack]`) for the no-dock fallback; 0.11.15 added the dismissible quiet hint row (`×`, remembered per plugin version) and the logo-install wording; 0.11.16 removes the empty fallback stack after a real dock HMR/replacement takes the card back.
+> **Current release: 0.11.17.** Tested with DSH `0.2.2-rc.5`, `0.3.0-rc.1` and `0.3.0-rc.2` on Windows 11, and exercised on Linux and macOS CI with Codex CLI `0.166.0-alpha.5.1`. See [Compatibility](#compatibility). 0.11.14 added the shared vertical sidebar footer stack (`[data-dsh-card-stack]`) for the no-dock fallback; 0.11.15 added the dismissible quiet hint row (`×`, remembered per plugin version) and the logo-install wording; 0.11.16 removes the empty fallback stack after a real dock HMR/replacement takes the card back; 0.11.17 makes `dock.define()` re-entrancy-safe when the dock emits synchronously from `define()`.
 
 ## What you get
 
@@ -38,7 +38,7 @@ The plugin is not affiliated with OpenAI or DeepSeek. It uses your existing Code
 Install the release tarball through DSH's plugin manager:
 
 ```text
-https://github.com/Awenforever/dsh-codex-advisor/archive/refs/tags/v0.11.16.tar.gz
+https://github.com/Awenforever/dsh-codex-advisor/archive/refs/tags/v0.11.17.tar.gz
 ```
 
 After installation, add/keep the `codex-advisor` bundle and restart DSH if the Host requests it. A client-bundle change may require a full DSH quit/reopen or a page reload; the Codex tab and sidebar card appear after the client bundle is reloaded.
@@ -48,7 +48,7 @@ After installation, add/keep the `codex-advisor` bundle and restart DSH if the H
 ### Web / CLI profile
 
 ```powershell
-dsh plugin --profile <profile> add https://github.com/Awenforever/dsh-codex-advisor/archive/refs/tags/v0.11.16.tar.gz
+dsh plugin --profile <profile> add https://github.com/Awenforever/dsh-codex-advisor/archive/refs/tags/v0.11.17.tar.gz
 ```
 
 Then restart that DSH profile. For the app-managed `desktop` profile, use the app's plugin manager instead of editing the profile by hand.
@@ -108,7 +108,7 @@ The policy stores a **family**, not a frozen version. On new-thread creation the
 Panel geometry is **not** owned by this plugin. The supported layout owner is [`dsh-panel-dock`](https://github.com/Awenforever/dsh-panel-dock) 1.x, which registers cards into its left stack or right-hand column and draws the shared card frame. This plugin renders card content into the dock-provided props and shell.
 
 - **One predicate:** the native fallback is shown iff `!window.__dshPanelDock || dock.has('codex-advisor') !== true`. A dock that is present but has not (yet) registered this card — for example during a dock reload or HMR — shows the fallback, so the card never disappears from both surfaces.
-- **Re-read, never capture:** `window.__dshPanelDock` is read on every check; `dsh-panel-dock-ready` / `dsh-panel-dock-gone` and `dock.subscribe(...)` drive re-checks; while the dock is missing or has lost this card, registration is retried with a 250 ms → 2 s back-off. A replaced dock instance gets a fresh `define()`, and only the generation that registered disposes its own registration.
+- **Re-read, never capture:** `window.__dshPanelDock` is read on every check; `dsh-panel-dock-ready` / `dsh-panel-dock-gone` and `dock.subscribe(...)` drive re-checks; while the dock is missing or has lost this card, registration is retried with a 250 ms → 2 s back-off. A replaced dock instance gets a fresh `define()`, and only the generation that registered disposes its own registration. Because `dsh-panel-dock` emits synchronously from `define()` / `dispose()` while iterating its subscribers, the registration record is written *before* calling `define()` and subscriber-driven checks are deferred with `setTimeout(0)`; a re-entrant `ensure()` therefore sees the in-flight registration instead of calling `define()` again (0.11.17 fixes a `RangeError: Maximum call stack size exceeded` that could surface on reload).
 - **Fallback first, hint second:** without a dock, the fallback looks like the normal left-sidebar card plus one quiet row (`Better with dsh-panel-dock — or click the card's top-left logo to install →` / `配合 dsh-panel-dock 停靠到右侧，或点击卡片内左上角 logo 安装 →`). Clicking the hint text, the top-left brand mark, or the brand switch opens a dialog explaining the dock adds the right-hand column, remembered side and shared frame; it names the manual path and offers a primary **Install dsh-panel-dock** button that runs only on click. The row's right-end `×` closes only the hint (writing `dsh-codex-advisor.dock-hint.dismissed-version = <current CLIENT_VERSION>` to `localStorage`); the same version stays quiet, while a new plugin version allows the hint to show once again. When a dock is present but does not hold the card, the fallback is shown without the hint row.
 - **Shared fallback stack (no dock):** while the dock does not hold this card, the card is portaled into `[data-dsh-card-stack="sidebar-footer-stack"]` — a shared flex column at the bottom of the left sidebar above the user footer (`display:flex; flex-direction:column; gap:8px; width:100%`), created by the first card that needs it and reused by the others. Cards are full-width and ordered by CSS `order` (loci 10, codex-advisor 20, ustc-quota 30), so they never squeeze or overlap in the footer row; a lone card creates the stack itself. When the dock returns and holds `codex-advisor`, the docked panel takes over and the portal is removed; an empty stack created by this plugin is released (a stack still holding another card, or owned by another plugin, stays). Pure client DOM/CSS, no extra dependency.
 - **Install pin:** the single source is `lib/panel-dock.mjs` (`PANEL_DOCK_SPEC = dsh-panel-dock@1.0.62`, `PANEL_DOCK_VERSION = 1.0.62`). The browser bundle carries no second copy; the Host route `POST /plugins/dsh-codex-advisor/install-panel-dock` installs that exact npm release through the Host plugin manager and refuses to replace a newer installed copy.
