@@ -4,7 +4,7 @@ A persistent **Codex advisor** for [DeepSeek Harness](https://github.com/deepsee
 
 One DSH session can keep several labeled Codex threads. Continue a thread for the same objective, or start another for a different aspect or model class. Codex runs through the official `codex app-server` protocol under your existing ChatGPT/Codex login, so it uses your Codex quota rather than a separate API key.
 
-> **Current release: 0.11.17.** Tested with DSH `0.2.2-rc.5`, `0.3.0-rc.1` and `0.3.0-rc.2` on Windows 11, and exercised on Linux and macOS CI with Codex CLI `0.166.0-alpha.5.1`. See [Compatibility](#compatibility). 0.11.14 added the shared vertical sidebar footer stack (`[data-dsh-card-stack]`) for the no-dock fallback; 0.11.15 added the dismissible quiet hint row (`×`, remembered per plugin version) and the logo-install wording; 0.11.16 removes the empty fallback stack after a real dock HMR/replacement takes the card back; 0.11.17 makes `dock.define()` re-entrancy-safe when the dock emits synchronously from `define()`.
+> **Current release: 0.11.17.** Tested with DSH `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2` and `0.3.0-rc.3` on Windows 11 (including TokenWorks 0.3.3 built on DSH `0.3.0-rc.3`), and exercised on Linux and macOS CI with Codex CLI `0.166.0-alpha.5.1`. See [Compatibility](#compatibility). 0.11.14 added the shared vertical sidebar footer stack (`[data-dsh-card-stack]`) for the no-dock fallback; 0.11.15 added the dismissible quiet hint row (`×`, remembered per plugin version) and the logo-install wording; 0.11.16 removes the empty fallback stack after a real dock HMR/replacement takes the card back; 0.11.17 makes `dock.define()` re-entrancy-safe when the dock emits synchronously from `define()`.
 
 ## What you get
 
@@ -24,7 +24,7 @@ One DSH session can keep several labeled Codex threads. Continue a thread for th
 
 ## Requirements
 
-- **DSH** `0.2.1-rc.5` or newer in the `0.2.x` line, or `0.3.0-rc.1` / `0.3.0-rc.2`. Windows 11 is the primary tested desktop; Linux and macOS are supported by the same plugin (the Host runs on Node.js there too, and the client bundle needs nothing Windows-specific).
+- **DSH** `0.2.1-rc.5` or newer in the `0.2.x` line, or `0.3.0-rc.1` / `0.3.0-rc.2` / `0.3.0-rc.3`. Windows 11 is the primary tested desktop; Linux and macOS are supported by the same plugin (the Host runs on Node.js there too, and the client bundle needs nothing Windows-specific).
 - **Codex CLI** with `app-server --stdio` support and a logged-in ChatGPT/Codex account. The CLI is not bundled with this plugin.
 - Available Codex quota for real turns. A quota error is returned as a tool error with the reset time when the service provides one.
 - Node.js `>=22` (the DSH desktop runtime already provides it).
@@ -151,7 +151,7 @@ All fields are optional. Set them in the `codex-advisor` bundle config.
 
 ## Compatibility and limitations
 
-- **Windows 11 / DSH `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`** are the tested desktop targets. DSH 0.3 runs client plugins on React 19 and requires Node.js 24.22.3+; this plugin follows the 0.3 Host tool registry and client module contracts.
+- **Windows 11 / DSH `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`** are the tested desktop targets. DSH 0.3 runs client plugins on React 19 and requires Node.js 24.22.3+; this plugin follows the 0.3 Host tool registry and client module contracts. **TokenWorks 0.3.3** (which bundles DSH `0.3.0-rc.3`) was verified with `dsh-codex-advisor` 0.11.17 + `dsh-panel-dock` 1.2.1 + `dsh-loci` 8.4.1 + `dsh-ustc-quota` 3.30.0 on Windows 11: `/ping` 200 with all 7 tools (`failed_tools: []`), `/snapshot` version 0.11.17, card `docked="panel-dock"` in the right column, and 6 consecutive Page.reloads produced 0 console warnings / 0 `panel-dock define failed` / 0 uncaught errors (the `RangeError: Maximum call stack size exceeded` seen with ≤0.11.16 on rc.3 is fixed in 0.11.17).
 - **Linux / macOS:** discovery looks for `codex` on `PATH` and then the `@openai/codex` npm bin; `codexCommand` or `codexArgv` overrides both. Unit tests (including cross-platform discovery) and both harnesses run on `ubuntu-latest` and `macos-latest` in CI; Windows 11 remains the primary GUI-tested desktop. Unix npm-global installs whose wrapper is not named `codex` should set `codexCommand`.
 - **Split-pane focus is tested against the latest `dsh-multiview` only** (`0.1.20` at this release, on DSH `0.2.2-rc.1`). This plugin does not carry per-version shims for older split-view plugins: if a split-view release changes its focus semantics, the supported target moves to that newer release rather than adding backward compatibility. If you use an older `dsh-multiview`, focus following is unsupported and may stick to the last-mounted pane.
 - Codex `app-server` is an experimental interface. A thread has one writer; if Codex Desktop holds the thread, the bridge reports `CODEX_THREAD_BUSY`.
