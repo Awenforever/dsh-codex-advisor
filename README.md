@@ -4,7 +4,7 @@ A persistent **Codex advisor** for [DeepSeek Harness](https://github.com/deepsee
 
 One DSH session can keep several labeled Codex threads. Continue a thread for the same objective, or start another for a different aspect or model class. Codex runs through the official `codex app-server` protocol under your existing ChatGPT/Codex login, so it uses your Codex quota rather than a separate API key.
 
-> **Current release: 0.11.17.** Tested with DSH `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4` and `0.3.0-rc.5` on Windows 11 (including TokenWorks 0.3.3 built on DSH `0.3.0-rc.3`, TokenWorks 0.3.4 built on DSH `0.3.0-rc.5`, the rc.4 combo web profile, and isolated rc.5 web profiles with and without `dsh-panel-dock`), and exercised on Linux and macOS CI with Codex CLI `0.166.0-alpha.5.1`. See [Compatibility](#compatibility). 0.11.14 added the shared vertical sidebar footer stack (`[data-dsh-card-stack]`) for the no-dock fallback; 0.11.15 added the dismissible quiet hint row (`×`, remembered per plugin version) and the logo-install wording; 0.11.16 removes the empty fallback stack after a real dock HMR/replacement takes the card back; 0.11.17 makes `dock.define()` re-entrancy-safe when the dock emits synchronously from `define()`.
+> **Current release: 0.11.18.** Tested with DSH `0.2.2-rc.5`, `0.3.0-rc.1`, `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4` and `0.3.0-rc.5` on Windows 11 (including TokenWorks 0.3.3 built on DSH `0.3.0-rc.3`, TokenWorks 0.3.4 built on DSH `0.3.0-rc.5`, the rc.4 combo web profile, and isolated rc.5 web profiles with and without `dsh-panel-dock`), and exercised on Linux and macOS CI with Codex CLI `0.166.0-alpha.5.1`. See [Compatibility](#compatibility). 0.11.14 added the shared vertical sidebar footer stack (`[data-dsh-card-stack]`) for the no-dock fallback; 0.11.15 added the dismissible quiet hint row (`×`, remembered per plugin version) and the logo-install wording; 0.11.16 removes the empty fallback stack after a real dock HMR/replacement takes the card back; 0.11.17 makes `dock.define()` re-entrancy-safe when the dock emits synchronously from `define()`; 0.11.18 makes the Codex app-server JSON-RPC transport survive a broken pipe (`EPIPE`): stdin/stdout stream errors reject every pending request with a `JsonRpcError`, fail the active turn cleanly, mark the app-server exited, and the next `codex_*` call spawns a fresh app-server — instead of an uncaught exception taking the whole DSH host down.
 
 ## What you get
 
@@ -38,7 +38,7 @@ The plugin is not affiliated with OpenAI or DeepSeek. It uses your existing Code
 Install the release tarball through DSH's plugin manager:
 
 ```text
-https://github.com/Awenforever/dsh-codex-advisor/archive/refs/tags/v0.11.17.tar.gz
+https://github.com/Awenforever/dsh-codex-advisor/archive/refs/tags/v0.11.18.tar.gz
 ```
 
 After installation, add/keep the `codex-advisor` bundle and restart DSH if the Host requests it. A client-bundle change may require a full DSH quit/reopen or a page reload; the Codex tab and sidebar card appear after the client bundle is reloaded.
@@ -48,7 +48,7 @@ After installation, add/keep the `codex-advisor` bundle and restart DSH if the H
 ### Web / CLI profile
 
 ```powershell
-dsh plugin --profile <profile> add https://github.com/Awenforever/dsh-codex-advisor/archive/refs/tags/v0.11.17.tar.gz
+dsh plugin --profile <profile> add https://github.com/Awenforever/dsh-codex-advisor/archive/refs/tags/v0.11.18.tar.gz
 ```
 
 Then restart that DSH profile. For the app-managed `desktop` profile, use the app's plugin manager instead of editing the profile by hand.

@@ -107,7 +107,7 @@ test('turn/start carries model and reasoning effort', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'advisor-codex-'));
   const client = makeClient({ statePath: join(dir, 'state.json') });
   await client.ensureStarted();
-  const thread = await client.startThread({ cwd: CWD, sandbox: 'read-only', model: 'gpt-6-luna' });
+  const thread = await client.startThread({ cwd: CWD, sandbox: 'read-only' });
   const session = await client.startTurn({
     threadId: thread.id,
     text: 'model check',
@@ -121,5 +121,46 @@ test('turn/start carries model and reasoning effort', async () => {
   const last = turns.at(-1);
   assert.equal(last.model, 'gpt-6-luna');
   assert.equal(last.effort, 'low');
+  await client.close();
+});
+
+test('a broken stdin pipe fails the active turn and the next call respawns the app-server', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'advisor-codex-'));
+  const statePath = join(dir, 'fake-state.json');
+  const logs = [];
+  const client = new CodexAppServer({
+    spawn: nodeSpawn(),
+    argv: [process.execPath, FAKE],
+    cwd: CWD,
+    env: { ...process.env, FAKE_CODEX_STATE: statePath, FAKE_CODEX_MODE: 'slow', FAKE_CODEX_TURN_DELAY_MS: '20' },
+    logger: (level, data) => logs.push({ level, ...data }),
+  });
+  await client.ensureStarted();
+  const oldPid = client.proc?.pid;
+  const thread = await client.startThread({ cwd: CWD, sandbox: 'read-only' });
+  const session = await client.startTurn({ threadId: thread.id, text: 'long' });
+  assert.equal(session.status ?? null, null);
+  // Simulate the pipe closing under a live request: EPIPE arrives as an
+  // asynchronous 'error' event on stdin while the turn is still in flight.
+  client.rpc.stdin.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE', errno: -4047, syscall: 'write' }));
+  const snapshot = await session.completion;
+  assert.equal(snapshot.status, 'failed');
+  assert.equal(snapshot.error?.code, 'APP_SERVER_EXITED');
+  assert.match(snapshot.error?.message ?? '', /transport failed: .*write EPIPE/);
+  await sleep(100);
+  assert.equal(client.state, 'exited');
+  assert.equal(client.transportError?.code, 'EPIPE');
+  assert.ok(logs.some((entry) => entry.event === 'codex-app-server-transport-error' && entry.code === 'EPIPE'));
+  assert.ok(logs.some((entry) => entry.event === 'json-rpc-transport-error' && entry.code === 'EPIPE'));
+  // Next call respawns a fresh app-server (same CodexAppServer object) and the
+  // thread works again.
+  await client.ensureStarted();
+  assert.equal(client.state, 'ready');
+  assert.notEqual(client.proc?.pid, oldPid);
+  const thread2 = await client.startThread({ cwd: CWD, sandbox: 'read-only' });
+  const turn2 = await client.startTurn({ threadId: thread2.id, text: 'again', model: 'gpt-6-luna', effort: 'low' });
+  const snapshot2 = await turn2.completion;
+  assert.equal(snapshot2.status, 'completed');
+  assert.match(snapshot2.answer, /pong:again/);
   await client.close();
 });

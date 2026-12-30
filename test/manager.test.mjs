@@ -271,3 +271,25 @@ test('purpose routing uses terra for general/explore and follows the newest mode
   assert.equal(status.routing.latest.luna, 'gpt-6.1-luna');
   await manager.dispose();
 });
+
+test('an EPIPE on the live app-server pipe fails the turn cleanly and the next ask respawns', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'advisor-mgr-'));
+  const { manager, store } = makeManager({ mode: 'slow', dir, statePath: join(dir, 'state.json') });
+  const running = await manager.ask({ message: 'slow', wait_seconds: 0 }, execFor('epipe-session'));
+  assert.equal(running.status, 'running');
+  assert.ok(running.turn_id);
+  const oldPid = manager.client?.proc?.pid;
+  // A dead pipe: stdin emits EPIPE asynchronously while the turn is running.
+  // Before 0.11.18 this was an uncaughtException that killed the DSH host.
+  manager.client.rpc.stdin.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE', errno: -4047, syscall: 'write' }));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(manager.client?.state, 'exited');
+  const record = store.get('epipe-session');
+  assert.equal(record?.lastFailure?.message?.includes('write EPIPE'), true);
+  const again = await manager.ask({ message: 'after epipe' }, execFor('epipe-session'));
+  assert.equal(again.status, 'completed');
+  assert.match(again.answer, /pong:after epipe/);
+  assert.equal(manager.client?.state, 'ready');
+  assert.notEqual(manager.client?.proc?.pid, oldPid);
+  await manager.dispose();
+});

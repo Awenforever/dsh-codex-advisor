@@ -92,3 +92,65 @@ test('abort rejects with ABORTED and removes the pending request', async () => {
   assert.equal(client.pending.size, 0);
   client.close();
 });
+
+function epipeError() {
+  return Object.assign(new Error('write EPIPE'), { code: 'EPIPE', errno: -4047, syscall: 'write' });
+}
+
+test('stdin EPIPE after write rejects the pending request without an uncaught exception', async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const logs = [];
+  stdin.on('data', () => {});
+  const client = new JsonRpcClient({
+    stdin,
+    stdout,
+    onLog: (level, data) => logs.push({ level, ...data }),
+    onTransportError: (err) => logs.push({ level: 'owner', event: 'transport-notified', code: err?.code ?? null }),
+  });
+  const pending = client.request('turn/start', { threadId: 't' }, { timeoutMs: 5000 });
+  // The peer closing its pipe surfaces as an asynchronous 'error' event on stdin
+  // (the 2026-12-29 host crash path), not as a throw from write().
+  stdin.destroy(epipeError());
+  await assert.rejects(pending, (err) => err.name === 'JsonRpcError' && err.code === 'EPIPE' && /write EPIPE/.test(err.message));
+  assert.equal(client.closed, true);
+  assert.equal(client.pending.size, 0);
+  assert.ok(logs.some((entry) => entry.event === 'json-rpc-transport-error' && entry.code === 'EPIPE'));
+  assert.ok(logs.some((entry) => entry.event === 'transport-notified' && entry.code === 'EPIPE'));
+  await assert.rejects(client.request('ping', {}, { timeoutMs: 100 }), (err) => err.code === 'CLOSED');
+});
+
+test('request on an already-destroyed stdin rejects with STREAM_CLOSED instead of hanging', async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  stdin.on('data', () => {});
+  const client = new JsonRpcClient({ stdin, stdout });
+  stdin.destroy();
+  await assert.rejects(client.request('ping', {}, { timeoutMs: 5000 }), (err) => err.code === 'STREAM_CLOSED');
+  assert.equal(client.closed, true);
+  assert.equal(client.pending.size, 0);
+});
+
+test('stdout error rejects pending requests and notifies the owner', async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  stdin.on('data', () => {});
+  let notified = null;
+  const client = new JsonRpcClient({ stdin, stdout, onTransportError: (err) => { notified = err; } });
+  const pending = client.request('thread/list', {}, { timeoutMs: 5000 });
+  stdout.destroy(epipeError());
+  await assert.rejects(pending, (err) => err.code === 'EPIPE');
+  assert.equal(client.closed, true);
+  assert.equal(notified?.code, 'EPIPE');
+});
+
+test('notify after close only logs and does not throw', () => {
+  const logs = [];
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  stdin.on('data', () => {});
+  const client = new JsonRpcClient({ stdin, stdout, onLog: (level, data) => logs.push({ level, ...data }) });
+  client.close();
+  assert.doesNotThrow(() => client.notify('initialized'));
+  assert.ok(logs.some((entry) => entry.event === 'json-rpc-notify-failed' && entry.code === 'CLOSED'));
+});
